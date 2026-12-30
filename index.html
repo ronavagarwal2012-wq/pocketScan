@@ -5,13 +5,13 @@
 </style></head><body><main>
 <div class="brand">◈ PocketScan</div><div class="tag">Simple electronics barcode scanner</div>
 <section class="hero"><div class="tag">SCAN · IDENTIFY · VERIFY</div><h1>Find your product.</h1><p class="muted">Point the camera at a barcode. PocketScan captures it as soon as it is detected.</p></section>
-<section class="card"><div id="reader"><div id="frame"></div></div><button id="start" onclick="startCamera()">Start camera</button><button id="stop" class="alt hidden" onclick="stopCamera()">Stop camera</button><div id="status" aria-live="polite">Tap Start camera and allow Safari to use the camera.</div><div id="progress" class="hidden"><div id="bar"></div></div></section>
+<section class="card"><div id="reader"><div id="frame"></div></div><button id="start" onclick="startCamera()">Start camera</button><button id="torch" class="alt hidden" onclick="toggleTorch()">Turn torch on</button><button id="stop" class="alt hidden" onclick="stopCamera()">Stop camera</button><div id="status" aria-live="polite">Tap Start camera and allow Safari to use the camera.</div><div id="progress" class="hidden"><div id="bar"></div></div></section>
 <section class="card"><b>Or enter a barcode</b><input id="manual" inputmode="numeric" placeholder="UPC / EAN barcode"><button class="alt" onclick="identify(document.getElementById('manual').value)">Look up barcode</button><p class="muted">You can also search a model number online below.</p></section>
 <section id="result" class="card hidden"><div class="tag">PRODUCT RESULT</div><div id="name" class="result"></div><div id="details"></div><div id="source" class="muted"></div><a id="web" class="link" target="_blank" rel="noopener">Search this barcode online</a></section>
 </main>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
-let reader=null,locked=false,active=false;
+let reader=null,locked=false,active=false,torchOn=false,videoTrack=null;
 const el=id=>document.getElementById(id);
 function status(t,p){el('status').textContent=t;if(p!==undefined){el('progress').classList.remove('hidden');el('bar').style.width=p+'%'}}
 async function startCamera(){
@@ -28,11 +28,12 @@ async function startCamera(){
    if(locked)return;locked=true;el('manual').value=code;status('Barcode captured: '+code+'. Camera stopping…',45);
    stopCamera().finally(()=>identify(code));
   },()=>{});
-  active=true;el('start').classList.add('hidden');el('stop').classList.remove('hidden');status('Camera is ready. Fit the whole barcode inside the blue frame.',10);
+  active=true;videoTrack=el('reader').querySelector('video')?.srcObject?.getVideoTracks?.()[0]||null;torchOn=false;el('torch').textContent='Turn torch on';el('torch').classList.remove('hidden');el('start').classList.add('hidden');el('stop').classList.remove('hidden');status('Camera is ready. Fit the whole barcode inside the blue frame.',10);
  }catch(e){status('Camera could not start: '+(e.message||e)+' Check Safari camera permission, then reload.',0);try{if(reader)await reader.clear()}catch(_){}reader=null;active=false}
  finally{el('start').disabled=false}
 }
-async function stopCamera(){try{if(reader){if(reader.isScanning)await reader.stop();await reader.clear()}}catch(e){}reader=null;active=false;el('reader').innerHTML='';el('start').classList.remove('hidden');el('stop').classList.add('hidden')}
+async function toggleTorch(){if(!videoTrack){status('Torch control is not available on this camera.',10);return}try{const caps=videoTrack.getCapabilities?.();if(!caps?.torch){status('This camera or browser does not support torch control.',10);return}torchOn=!torchOn;await videoTrack.applyConstraints({advanced:[{torch:torchOn}]});el('torch').textContent=torchOn?'Turn torch off':'Turn torch on';status(torchOn?'Torch is on.':'Torch is off.',10)}catch(e){torchOn=false;el('torch').textContent='Turn torch on';status('Torch could not be changed on this device.',10)}}
+async function stopCamera(){torchOn=false;videoTrack=null;try{if(reader){if(reader.isScanning)await reader.stop();await reader.clear()}}catch(e){}reader=null;active=false;el('reader').innerHTML='';el('start').classList.remove('hidden');el('stop').classList.add('hidden')}
 async function identify(raw){
  const code=String(raw||'').replace(/\D/g,'');if(code.length<8||code.length>14){status('Enter a valid 8–14 digit barcode.',0);return}
  locked=true;el('result').classList.add('hidden');status('Barcode captured. Checking product databases…',60);
@@ -43,7 +44,7 @@ async function identify(raw){
  ]);
  const settled=await Promise.allSettled(lookups);const found=settled.filter(x=>x.status==='fulfilled').map(x=>x.value);
  el('result').classList.remove('hidden');el('web').href='https://www.google.com/search?q='+encodeURIComponent('"'+code+'" product');
- if(found.length){const p=found[0];el('name').textContent=p.name;el('details').innerHTML=[['Brand',p.brand],['Model',p.model],['Category',p.category],['Description',p.description]].filter(x=>x[1]).map(x=>'<div class="data"><span>'+escapeHtml(x[0])+'</span><b>'+escapeHtml(x[1])+'</b></div>').join('');el('source').textContent='Exact barcode match: '+p.source+(found.length>1?' · Another database also returned a match.':' · Only one database returned a match.');status('Product result ready.',100)}
+ if(found.length){const p=found[0];el('name').textContent=p.name;el('details').innerHTML=[['Brand',p.brand],['Model',p.model],['Category',p.category],['Description',p.description]].filter(x=>x[1]).map(x=>'<div class="data"><span>'+escapeHtml(x[0])+'</span><b>'+escapeHtml(x[1])+'</b></div>').join('');el('source').textContent='Exact barcode match: '+p.source+(found.length>1?' · Multiple lookup results returned matching product data.':' · One source returned a match; not independently verified.');status('Product result ready.',100)}
  else{el('name').textContent='No exact product match found';el('details').innerHTML='<p class="muted">The barcode was captured, but the connected databases did not contain a matching product. Search online to verify it.</p><div class="data"><span>Barcode</span><b>'+escapeHtml(code)+'</b></div>';el('source').textContent='No product identity has been confirmed.';status('Barcode captured. No matching product was found in the databases.',100)}
  locked=false;
 }
