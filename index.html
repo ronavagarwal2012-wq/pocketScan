@@ -7,7 +7,7 @@
 <section class="hero"><div class="tag">SCAN · IDENTIFY · VERIFY</div><h1>Find your product.</h1><p class="muted">Point the camera at a barcode. PocketScan captures it as soon as it is detected.</p></section>
 <section class="card"><div id="reader"><div id="frame"></div></div><button id="start" onclick="startCamera()">Start camera</button><button id="torch" class="alt hidden" onclick="toggleTorch()">Turn torch on</button><button id="stop" class="alt hidden" onclick="stopCamera()">Stop camera</button><div id="status" aria-live="polite">Tap Start camera and allow Safari to use the camera.</div><div id="progress" class="hidden"><div id="bar"></div></div></section>
 <section class="card"><b>Or enter a barcode</b><input id="manual" inputmode="numeric" placeholder="UPC / EAN barcode"><button class="alt" onclick="identify(document.getElementById('manual').value)">Look up barcode</button><p class="muted">You can also search a model number online below.</p></section>
-<section id="result" class="card hidden"><div class="tag">PRODUCT RESULT</div><div id="name" class="result"></div><div id="details"></div><div id="source" class="muted"></div><a id="web" class="link" target="_blank" rel="noopener">Search this barcode online</a></section>
+<section id="result" class="card hidden"><div class="tag">PRODUCT RESULT</div><div id="name" class="result"></div><div id="details"></div><div id="source" class="muted"></div><a id="web" class="link" target="_blank" rel="noopener">Search this barcode online</a><div id="webSources" class="muted" style="margin-top:14px"></div></section>
 </main>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
@@ -42,11 +42,42 @@ async function identify(raw){
   fetch('https://world.openproductsfacts.org/api/v2/product/'+encodeURIComponent(v)+'.json',{signal:AbortSignal.timeout(4000)}).then(r=>r.json()).then(d=>{if(d.status===1&&d.product&&String(d.code||d.product.code).replace(/\D/g,'')===v)return {name:d.product.product_name||d.product.product_name_en||'Listed product',brand:d.product.brands||'',model:d.product.generic_name||'',category:d.product.categories||'',description:d.product.generic_name||'',source:'Open Products Facts'};throw Error('No exact match')}),
   fetch('https://api.upcitemdb.com/prod/trial/lookup?upc='+encodeURIComponent(v),{signal:AbortSignal.timeout(4000)}).then(r=>r.json()).then(d=>{const x=(d.items||[]).find(i=>[i.upc,i.ean,i.gtin].some(z=>String(z||'').replace(/\D/g,'')===v));if(x)return {name:x.title||'Listed product',brand:x.brand||'',model:x.model||'',category:x.category||'',description:x.description||'',source:'UPCitemdb'};throw Error('No exact match')})
  ]);
- const settled=await Promise.allSettled(lookups);const found=settled.filter(x=>x.status==='fulfilled').map(x=>x.value);
+ const webPromise=searchWeb(code);
+ const settled=await Promise.allSettled(lookups);const webResult=await webPromise;const found=settled.filter(x=>x.status==='fulfilled').map(x=>x.value);renderWebSources(webResult);
  el('result').classList.remove('hidden');el('web').href='https://www.google.com/search?q='+encodeURIComponent('"'+code+'" product');
- if(found.length){const p=found[0];el('name').textContent=p.name;el('details').innerHTML=[['Brand',p.brand],['Model',p.model],['Category',p.category],['Description',p.description]].filter(x=>x[1]).map(x=>'<div class="data"><span>'+escapeHtml(x[0])+'</span><b>'+escapeHtml(x[1])+'</b></div>').join('');el('source').textContent='Exact barcode match: '+p.source+(found.length>1?' · Multiple lookup results returned matching product data.':' · One source returned a match; not independently verified.');status('Product result ready.',100)}
- else{el('name').textContent='No exact product match found';el('details').innerHTML='<p class="muted">The barcode was captured, but the connected databases did not contain a matching product. Search online to verify it.</p><div class="data"><span>Barcode</span><b>'+escapeHtml(code)+'</b></div>';el('source').textContent='No product identity has been confirmed.';status('Barcode captured. No matching product was found in the databases.',100)}
+ if(found.length){const p=found[0];el('name').textContent=p.name;el('details').innerHTML=[['Brand',p.brand],['Model',p.model],['Category',p.category],['Description',p.description]].filter(x=>x[1]).map(x=>'<div class="data"><span>'+escapeHtml(x[0])+'</span><b>'+escapeHtml(x[1])+'</b></div>').join('');const webExact=(webResult.results||[]).some(r=>(String(r.title||'')+' '+String(r.content||'')+' '+String(r.url||'')).includes(code));el('source').textContent='Exact barcode match: '+p.source+(found.length>1?' · Multiple database results returned matching product data.':' · One database source returned a match.')+(webExact?' Web search also surfaced the exact barcode.':' Web search is supplemental and did not independently confirm the barcode.');status('Product result ready.',100)}
+ else{el('name').textContent='No exact product match found';el('details').innerHTML='<p class="muted">The barcode was captured, but the connected databases did not contain a matching product. Search online to verify it.</p><div class="data"><span>Barcode</span><b>'+escapeHtml(code)+'</b></div>';el('source').textContent=(webResult.results||[]).length?'Web search returned possible leads, but none is a verified product match.':'No product identity has been confirmed; web search returned no results.';status('Barcode captured. No matching product was found in the connected sources.',100)}
  locked=false;
 }
+
+async function searchWeb(code){
+ try{
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),5500);
+  const response=await fetch('https://api.tavily.com/search',{
+   method:'POST',
+   headers:{'Content-Type':'application/json','X-Tavily-Access-Mode':'keyless'},
+   body:JSON.stringify({query:'"'+code+'" electronics product barcode',search_depth:'basic',max_results:5,exact_match:true,safe_search:true}),
+   signal:controller.signal
+  });
+  clearTimeout(timer);
+  if(!response.ok)throw new Error('Web search unavailable ('+response.status+')');
+  const data=await response.json();
+  return {results:Array.isArray(data.results)?data.results:[],error:null};
+ }catch(e){
+  return {results:[],error:e.name==='AbortError'?'Search timed out':'Web search unavailable'};
+ }
+}
+function renderWebSources(result){
+ const box=el('webSources');
+ const rows=(result.results||[]).slice(0,4);
+ if(!rows.length){box.textContent=result.error||'No additional web sources found.';return}
+ box.innerHTML='<b>Web sources · possible supporting information</b>'+rows.map(r=>{
+  const url=String(r.url||'');
+  if(!/^https?:\\/\\//i.test(url))return '';
+  return '<div class="data" style="display:block"><a class="link" href="'+escapeHtml(url)+'" target="_blank" rel="noopener">'+escapeHtml(r.title||'Open source')+'</a><div class="muted">'+escapeHtml(String(r.content||'').slice(0,220))+'</div></div>';
+ }).join('');
+}
+
 function escapeHtml(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 </script></body></html>
