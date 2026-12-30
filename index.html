@@ -74,7 +74,7 @@ function renderWebSources(result){
  if(!rows.length){box.textContent=result.error||'No additional web sources found.';return}
  box.innerHTML='<b>Web sources · possible supporting information</b>'+rows.map(r=>{
   const url=String(r.url||'');
-  if(!/^https?:\\/\\//i.test(url))return '';
+  if(!(url.startsWith('https://')||url.startsWith('http://')))return '';
   return '<div class="data" style="display:block"><a class="link" href="'+escapeHtml(url)+'" target="_blank" rel="noopener">'+escapeHtml(r.title||'Open source')+'</a><div class="muted">'+escapeHtml(String(r.content||'').slice(0,220))+'</div></div>';
  }).join('');
 }
